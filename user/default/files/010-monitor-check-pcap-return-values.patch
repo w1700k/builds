@@ -1,0 +1,44 @@
+Fix pcap return-value warnings in the packet monitor
+
+Newer libpcap marks pcap_compile(), pcap_setfilter() and pcap_loop()
+with warn_unused_result; usteer builds with -Werror, so handle the
+return values and report failures via pcap_geterr().
+---
+--- a/monitor.c
++++ b/monitor.c
+@@ -190,8 +190,18 @@
+ 			return 1;
+ 	}
+ 
+-	pcap_compile(pcap, &fp, "port "APMGR_PORT_STR, 1, PCAP_NETMASK_UNKNOWN);
+-	pcap_setfilter(pcap, &fp);
++	if (pcap_compile(pcap, &fp, "port "APMGR_PORT_STR, 1,
++			 PCAP_NETMASK_UNKNOWN) < 0) {
++		fprintf(stderr, "Failed to compile filter: %s\n",
++			pcap_geterr(pcap));
++		return 1;
++	}
++
++	if (pcap_setfilter(pcap, &fp) < 0) {
++		fprintf(stderr, "Failed to set filter: %s\n",
++			pcap_geterr(pcap));
++		return 1;
++	}
+ 
+ 	switch (pcap_datalink(pcap)) {
+ 	case DLT_EN10MB:
+@@ -205,7 +215,13 @@
+ 		return -1;
+ 	}
+ 
+-	pcap_loop(pcap, 0, recv_packet, NULL);
++	if (pcap_loop(pcap, 0, recv_packet, NULL) < 0) {
++		fprintf(stderr, "Failed to capture packets: %s\n",
++			pcap_geterr(pcap));
++		pcap_close(pcap);
++		return 1;
++	}
++
+ 	pcap_close(pcap);
+ 
+ 	return 0;
