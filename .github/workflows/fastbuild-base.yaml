@@ -28,7 +28,7 @@ jobs:
         mkdir -p openwrt_bin ghcache stcache dlcache
         if [ -z "$(ls -A ghcache 2>&-)" ] || [ -z "$(ls -A stcache 2>&-)" ]; then
           I=ghcr.io/w1700k/fastbuild_base:base-toolcache-${{ matrix.target }}
-          docker pull $I 2>&- && { docker create --name CA $I >/dev/null; for d in ghcache stcache; do docker cp CA:/$d/. $d; done; }
+          docker pull $I 2>&- && { docker create --name CA $I >/dev/null; docker export CA | tar -x -C . ghcache stcache; docker rm CA >/dev/null; }
         fi
 
     - name: Initialize environment
