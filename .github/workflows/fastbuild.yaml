@@ -12,7 +12,6 @@ jobs:
       DK_USER: /bld/user
       DK_PROFILE: /bld/user/current
       GH_TOKEN: ${{ github.token }}
-      IMG_INC: ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}:${{ matrix.target }}-inc
     steps:
     - uses: actions/checkout@v7
 
@@ -31,11 +30,12 @@ jobs:
         mkdir -p openwrt_bin ghcache stcache dlcache
         if [ -z "$(ls -A ghcache 2>&-)" ] || [ -z "$(ls -A stcache 2>&-)" ]; then
           I=ghcr.io/w1700k/fastbuild_base:base-bldcache-${{ matrix.target }}
-          docker pull $I 2>&- && { docker create --name CA $I >/dev/null; for d in ghcache stcache dlcache; do docker cp CA:/$d/. $d; done; }
+          docker pull $I 2>&- && { docker create --name CA $I >/dev/null; docker export CA | tar -x -C . ghcache stcache dlcache; docker rm CA >/dev/null; }
         fi
 
     - name: Initialize environment
       run: |
+        IMG_INC="ghcr.io/${GITHUB_REPOSITORY,,}:${{ matrix.target }}-inc"; echo "IMG_INC=$IMG_INC" >> "$GITHUB_ENV"
         curl -Z --create-dirs -Lo user/default/files/etc/apk/repositories.d/distfeeds.list https://w1700k.github.io/builds/distfeeds.list
         curl -Z -Lo user/default/files/etc/vermagic.txt https://w1700k.github.io/builds/vermagic.txt
         [ -f "user/${{ matrix.target }}/config.diff" ] || { echo "::error::config.diff not found for ${{ matrix.target }}"; exit 1; }
@@ -47,7 +47,7 @@ jobs:
         docker run -dt --name DK -v $PWD/user:$DK_USER -v $PWD/openwrt_bin:$DK_BIN -v $PWD/ghcache:/ghcache -v $PWD/stcache:/stcache -v $PWD/dlcache:/dlcache $IMAGE
         install -m 755 /dev/stdin /usr/local/bin/docker_exec <<'DKR'
         #!/bin/bash
-        for n in DK_BIN DK_USER DK_PROFILE DK_OPENWRT; do e+=(-e "$n=${!n}"); done
+        for n in ${!DK_@}; do e+=(-e "$n=${!n}"); done
         exec docker exec -u 0 -i "${e[@]}" "$@"
         DKR
 
@@ -78,7 +78,7 @@ jobs:
           make defconfig; echo "CONFIG_VERSION_NUMBER=${{ matrix.target }}" >> .config
           umask 022
           grep -qF -- "--no-same-permissions -xf " include/download.mk || sed -i "s/-xf /--no-same-permissions -xf /" include/download.mk
-          make download -j8 2>&1 | tee /dev/stderr | grep -q "ERROR:" || [ $PIPESTATUS -ne 0 ] && exit 1 ||:
+          make download -j8 2>&1 | tee /dev/stderr | grep -q "ERROR:" || [ ${PIPESTATUS[0]} -ne 0 ] && exit 1 ||:
           git checkout -- include/download.mk ||:
         '
 
@@ -90,16 +90,13 @@ jobs:
             export TAR_OPTIONS="--no-same-permissions"
             bash $DK_PROFILE/pre_compile.sh 2>&- ||:
             cd $DK_OPENWRT
-            export FORCE_UNSAFE_CONFIGURE=1
-            export CCACHE_SLOPPINESS=file_stat_matches,include_file_mtime,time_macros
-            export CCACHE_NOHASHDIR=true
-            export CCACHE_COMPILERCHECK=content
+            export FORCE_UNSAFE_CONFIGURE=1 CCACHE_SLOPPINESS=file_stat_matches,include_file_mtime,time_macros CCACHE_NOHASHDIR=true CCACHE_COMPILERCHECK=content
             if [ "$MODE" = s ]; then
               make -j1 V=s
             else
               make -j$(($(nproc) + 1)) V=c
             fi
-            staging_dir/host/bin/ccache -d /ghcache -sz ||:
+            staging_dir/host/bin/ccache -d /ghcache -sz -X 9 ||:
           '; then
             break
           fi
@@ -129,6 +126,7 @@ jobs:
 
     - uses: actions/cache/save@v5
       if: always()
+      env: {ZSTD_CLEVEL: 9}
       with: {path: "ghcache\nstcache", key: '${{ steps.gh.outputs.cache-primary-key }}'}
     - uses: actions/cache/save@v5
       if: always()
