@@ -1,0 +1,10 @@
+--- a/lib/open.c
++++ b/lib/open.c
+@@ -47,6 +47,7 @@
+ #include <string.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
++#include <unistd.h>
+ 
+ #if REPLACE_FCHDIR
+ # include "dirinfo-impl.h"
