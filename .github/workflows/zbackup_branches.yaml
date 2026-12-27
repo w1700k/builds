@@ -1,4 +1,4 @@
-name: zbackup ubi2 and kernel74
+name: zbackup ubi2, kernel73, and kernel74
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     - cron: '40 4 * * 0'
 
 env:
-  REMOTE_REPOSITORY: OpenWRT-fanboy/OpenW1700k
+  REMOTE_REPOSITORY: openwrt-fanboy/OpenW1700k
 
 jobs:
   update:
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-slim
     strategy:
       matrix:
-        environment: [ubi2, kernel74]
+        environment: [ubi2, kernel73, kernel74]
     permissions:
       contents: write
     environment: ${{ matrix.environment }}
