@@ -88,6 +88,10 @@ jobs:
             else
               make -j$(($(nproc) + 1)) V=c toolchain/install
             fi
+            for d in "$DK_OPENWRT"/staging_dir/toolchain-*/stamp; do
+              [ -d "$d" ] || continue
+              make -s --no-print-directory -j1 V=s "$d/.toolchain_compile" || exit 1
+            done
             staging_dir/host/bin/ccache -d /ghcache -sz -X 9 ||:
           '; then
             break
