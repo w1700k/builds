@@ -1,0 +1,33 @@
+name: publish-netifyd
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HASH: 7c240041081d303cb68b4c3d58ccc907aef8334dc9e39a3d1c972df49533f6e7
+    steps:
+      - name: Prepare GitHub Pages files
+        run: |
+          mkdir -p _site
+          curl -fL --connect-timeout 30 --max-time 120 -o _site/distfeeds.list https://w1700k.github.io/builds/distfeeds.list
+          curl -fL --connect-timeout 30 --max-time 120 -o _site/vermagic.txt https://w1700k.github.io/builds/vermagic.txt
+          for i in $(seq 1 5); do
+            curl -fL --connect-timeout 30 --max-time 1200 --speed-limit 1024 --speed-time 120 -C - \
+              -o _site/netifyd-4.4.7.tar.zst \
+              https://sources.openwrt.org/netifyd-4.4.7.tar.zst && break
+            sleep 5
+          done
+          echo "$HASH  _site/netifyd-4.4.7.tar.zst" | sha256sum -c -
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v5

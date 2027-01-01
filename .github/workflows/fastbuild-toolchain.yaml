@@ -25,6 +25,12 @@ jobs:
         mkdir -p openwrt_bin ghcache stcache dlcache
         curl -Z --create-dirs -Lo user/default/files/etc/apk/repositories.d/distfeeds.list https://w1700k.github.io/builds/distfeeds.list
         curl -Z -Lo user/default/files/etc/vermagic.txt https://w1700k.github.io/builds/vermagic.txt
+        for i in $(seq 1 5); do
+          curl -fL --retry 5 --retry-all-errors -o dlcache/netifyd-4.4.7.tar.zst \
+            https://w1700k.github.io/builds/netifyd-4.4.7.tar.zst && break
+          sleep 5
+        done
+        echo '7c240041081d303cb68b4c3d58ccc907aef8334dc9e39a3d1c972df49533f6e7  dlcache/netifyd-4.4.7.tar.zst' | sha256sum -c -
         sudo tee /etc/docker/daemon.json <<< '{"max-concurrent-downloads":50,"max-concurrent-uploads":50,"experimental":true}'
         sudo systemctl reload docker
         [ -f "user/${{ matrix.target }}/config.diff" ] || { echo "::error::config.diff not found for ${{ matrix.target }}"; exit 1; }

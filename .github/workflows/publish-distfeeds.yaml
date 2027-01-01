@@ -57,6 +57,13 @@ jobs:
           mkdir -p _site
           cp _sysupgrade.bin.extracted/squashfs-root/etc/apk/repositories.d/distfeeds.list _site/
           sed -n 's/.*6.18.*-*-\([^/]*\).*/\1/p' _site/distfeeds.list 2>/dev/null > _site/vermagic.txt
+          if curl -fL --connect-timeout 30 --max-time 300 -o _site/netifyd-4.4.7.tar.zst \
+               https://w1700k.github.io/builds/netifyd-4.4.7.tar.zst; then
+            :
+          else
+            rm -f _site/netifyd-4.4.7.tar.zst
+            echo "netifyd tarball not present on Pages yet, skipping"
+          fi
 
       - name: Upload Pages artifact
         if: steps.cache.outputs.cache-hit != 'true'
