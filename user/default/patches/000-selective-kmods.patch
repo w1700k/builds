@@ -1,0 +1,126 @@
+diff --git include/kernel-defaults.mk include/kernel-defaults.mk
+index 724bcbabcdc..a1c73434808 100644
+--- include/kernel-defaults.mk
++++ include/kernel-defaults.mk
+@@ -127,6 +127,9 @@ define Kernel/Configure/Default
+ 		cp $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config; \
+ 		cp $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config.prev; \
+ 	}
++	$(_SINGLE) $(KERNEL_MAKE) olddefconfig
++	cp -f $(LINUX_DIR)/.config $(LINUX_DIR)/.config.set
++	cp -f $(LINUX_DIR)/.config.set $(LINUX_DIR)/.config.prev
+ 	$(_SINGLE) [ -d $(LINUX_DIR)/user_headers ] || $(KERNEL_MAKE) $(if $(findstring uml,$(BOARD)),ARCH=$(ARCH)) INSTALL_HDR_PATH=$(LINUX_DIR)/user_headers headers_install
+ 	grep '=[ym]' $(LINUX_DIR)/.config.set | LC_ALL=C sort | $(MKHASH) md5 > $(LINUX_DIR)/.vermagic
+ endef
+@@ -162,8 +165,13 @@ define Kernel/Make
+ endef
+ 
+ define Kernel/CompileModules/Default
+-	+$(call Kernel/Make,modules,$(if $(KERNELNAME),$(KERNELNAME),all) modules, \
++	+$(call Kernel/Make,modules,$(if $(KERNELNAME),$(KERNELNAME),vmlinux), \
+ 		rm -f $(LINUX_DIR)/vmlinux $(LINUX_DIR)/System.map;)
++	+{ \
++		targets="$$$$($(MAKE) -r -s --no-print-directory -C $(TOPDIR)/package/kernel/linux TOPDIR=$(TOPDIR) TARGET_BUILD= LINUX_DIR=$(LINUX_DIR) dump-kmod-files 2>/dev/null | $(SCRIPT_DIR)/kmod-targets.pl $(LINUX_DIR)/modules.builtin $(LINUX_DIR))"; \
++		if [ -n "$$$$targets" ]; then $(KERNEL_MAKE) $$$$targets || exit 1; fi; \
++		[ -f $(LINUX_DIR)/Module.symvers ] || cp -f $(LINUX_DIR)/vmlinux.symvers $(LINUX_DIR)/Module.symvers || exit 1; \
++	}
+ 	# If .config did not change, use the previous timestamp to avoid package rebuilds
+ 	cmp -s $(LINUX_DIR)/.config $(LINUX_DIR)/.config.modules.save && \
+ 		mv $(LINUX_DIR)/.config.modules.save $(LINUX_DIR)/.config; \
+diff --git include/kernel.mk include/kernel.mk
+index b607b2331a1..7bfdd1e8e25 100644
+--- include/kernel.mk
++++ include/kernel.mk
+@@ -222,6 +222,8 @@ define KernelPackage
+   $(eval $(call KernelPackage/$(1)))
+   $(eval $(call KernelPackage/$(1)/$(BOARD)))
+   $(eval $(call KernelPackage/$(1)/$(BOARD)/$(SUBTARGET)))
++  KERNEL_MODULE_PACKAGES += kmod-$(1)
++  KERNEL_FILES_kmod-$(1):=$(FILES)
+ 
+   define Package/kmod-$(1)
+     TITLE:=$(TITLE)
+diff --git include/package.mk include/package.mk
+index a73699cc71d..e0eac6ba106 100644
+--- include/package.mk
++++ include/package.mk
+@@ -376,7 +376,7 @@ endif
+     $(foreach target, \
+       $(if $(Package/$(1)/targets),$(Package/$(1)/targets), \
+         $(if $(PKG_TARGETS),$(PKG_TARGETS), ipkg) \
+-      ), $(if $(or $(CONFIG_PACKAGE_$(1)),$(DEVELOPER),$(filter undefined,$(origin BuildTarget/$(target)/disabled))), \
++      ), $(if $(or $(and $(CONFIG_PACKAGE_$(1)),$(if $(filter kmod-%,$(1)),$(filter y,$(CONFIG_PACKAGE_$(1))),1)),$(DEVELOPER),$(filter undefined,$(origin BuildTarget/$(target)/disabled))), \
+ 	$(BuildTarget/$(target)),$(BuildTarget/$(target)/disabled)) \
+     ) \
+   )
+diff --git package/kernel/linux/Makefile package/kernel/linux/Makefile
+index ce958d39540..fa99f12b01a 100644
+--- package/kernel/linux/Makefile
++++ package/kernel/linux/Makefile
+@@ -76,3 +76,7 @@ $(eval $(if $(DUMP),,$(call BuildPackage,kernel)))
+ 
+ include $(sort $(wildcard ./modules/*.mk))
+ -include $(SUBTARGET_MODULES)
++
++.PHONY: dump-kmod-files
++dump-kmod-files:
++	@$(foreach pkg,$(KERNEL_MODULE_PACKAGES),$(if $(filter y,$(CONFIG_PACKAGE_$(pkg))),echo '$(pkg) $(patsubst $(LINUX_DIR)/%,%,$(call version_filter,$(KERNEL_FILES_$(pkg))))';)) :
+diff --git package/kernel/linux/modules/multiplexer.mk package/kernel/linux/modules/multiplexer.mk
+index 3d25538bcf5..e130db9119f 100644
+--- package/kernel/linux/modules/multiplexer.mk
++++ package/kernel/linux/modules/multiplexer.mk
+@@ -7,9 +7,10 @@ MENU_TITLE:=Multiplexer Support
+ define KernelPackage/mux-core
+   SUBMENU:=$(MENU_TITLE)
+   TITLE:=Multiplexer Support
+-  KCONFIG:=CONFIG_MULTIPLEXER
+-  FILES:=$(LINUX_DIR)/drivers/mux/mux-core.ko
+-  AUTOLOAD:=$(call AutoLoad,25,mux-core,1)
++  KCONFIG:=CONFIG_MULTIPLEXER@lt7.1 \
++	CONFIG_MUX_CORE=y@ge7.1
++  FILES:=$(LINUX_DIR)/drivers/mux/mux-core.ko@lt7.1
++  AUTOLOAD:=$(call AutoLoad,25,mux-core@lt7.1,1)
+ endef
+ 
+ define KernelPackage/mux-core/description
+diff --git scripts/kmod-targets.pl scripts/kmod-targets.pl
+new file mode 100755
+index 00000000000..1908027bff3
+--- /dev/null
++++ scripts/kmod-targets.pl
+@@ -0,0 +1,35 @@
++#!/usr/bin/env perl
++use strict;
++use warnings;
++
++my ($builtin, $linuxdir) = @ARGV;
++die "usage: $0 <modules.builtin> <linux_dir>\n"
++	unless $linuxdir;
++
++my @builtin;
++if ($builtin && -f $builtin) {
++	open my $b, '<', $builtin or die "cannot open $builtin: $!\n";
++	while (<$b>) {
++		chomp;
++		push @builtin, $_;
++	}
++	close $b;
++}
++
++my %targets;
++while (<STDIN>) {
++	chomp;
++	my ($pkg, @files) = split /\s+/, $_;
++	next unless $pkg;
++	foreach my $file (@files) {
++		my $rel = $file;
++		$rel =~ s#^\Q$linuxdir\E/##;
++		$rel =~ s#^\$\(LINUX_DIR\)/##;
++		next unless $rel =~ /^(.+\.ko)$/;
++		$rel = $1;
++		next if grep { $_ eq $rel || m#/\Q$rel\E$# } @builtin;
++		$targets{$rel} = 1;
++	}
++}
++
++print join(' ', sort keys %targets), "\n";

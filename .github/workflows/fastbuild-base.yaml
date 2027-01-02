@@ -101,9 +101,11 @@ jobs:
             fi
             staging_dir/host/bin/ccache -d /ghcache -sz -X 9 ||:
           '; then
+            rc=0
             break
           fi
         done
+        [ "${rc:-1}" -eq 0 ] || exit 1
 
     - name: Create release
       run: |
